@@ -1,0 +1,1 @@
+Example file to send a pull request through the terminal.
