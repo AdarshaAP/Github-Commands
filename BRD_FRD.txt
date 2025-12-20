@@ -1,0 +1,117 @@
+                        BUSINESS REQUIRED DOCUMENT(BRD) AND FUNCTIONAL REQUIRED DOCUMENT(FRD)
+
+
+
+Part 1: The Concepts
+
+Before writing them, you must understand the distinction.
+Feature	BRD (Business Requirement Document)	FRD (Functional Requirement Document)
+Perspective	"The WHAT" (Business/Clinical View)	"The HOW" (Technical/Engineering View)
+Audience	Stakeholders, Product Owners, Clinicians	Data Engineers, Architects, QA Testers
+Focus	Business goals, ROI, Regulations (GxP)	Schema, API endpoints, Transformation logic, Latency
+Example	"We need to know if a drug causes heart attacks."	"Ingest REACTION column from FDA FAERS, filter where value = 'Myocardial Infarction'."
+Part 2: The Example Scenario
+
+To make this concrete, let's pretend we work for a pharmaceutical company called "BioSafe".
+
+    The Problem: BioSafe wants to monitor adverse side effects for their (fictional) drug "CardioFix".
+
+    The Data Source: The FDA Adverse Event Reporting System (FAERS) publicly available datasets.
+
+Part 3: Creating the BRD (Business Requirement Document)
+
+The BRD focuses on the business value and compliance needs.
+1. Project Overview
+
+    Project Name: FDA FAERS Signal Detection Pipeline.
+
+    Objective: Automate the ingestion of FDA adverse event data to detect potential safety signals for "CardioFix" faster than manual review.
+
+2. Stakeholders
+
+    Sponsor: VP of Drug Safety (Pharmacovigilance).
+
+    Users: Safety Medical Officers, Data Scientists.
+
+3. Business Requirements (The "Must-Haves")
+
+    [BR-01] Data Timeliness: The system must process new FDA quarterly data files within 48 hours of public release.
+
+    [BR-02] Data Scope: The system must capture all adverse events where "CardioFix" is listed as the Primary Suspect Drug (PS).
+
+    [BR-03] Historical Analysis: The system must allow users to compare current quarter events against the last 3 years of historical data.
+
+    [BR-04] Compliance (GxP): The system must maintain an audit trail of exactly when data was ingested and if any records were modified during processing (ALCOA+ principles).
+
+4. Constraints
+
+    Privacy: Although FDA data is anonymized, any re-identification risk must be mitigated.
+
+    Format: The FDA releases data in ASCII/XML; the business users need it in a SQL Dashboard.
+
+Part 4: Creating the FRD (Functional Requirement Document)
+
+The FRD translates the BRD into technical instructions for the ETL engineer.
+1. Data Flow Architecture
+
+    Source (FDA.gov) → Staging Layer (Raw S3/Blob) → Processing (Python/Spark) → Warehouse (Snowflake/PostgreSQL)
+
+2. Data Ingestion (Extract)
+
+    [FR-01] Source Connectivity: The ETL bot must check https://www.fda.gov/drugs/questions-and-answers-fdas-adverse-event-reporting-system-faers/ for new .zip files.
+
+    [FR-02] File Handling: Download ascii_2024q1.zip. Unzip to find the standard FDA files:
+
+        DEMO.txt (Demographics)
+
+        DRUG.txt (Drug info)
+
+        REAC.txt (Reaction info)
+
+3. Data Transformation (Transform)
+
+This is the core "Engineering" logic.
+
+    [FR-03] Filtering Logic:
+
+        Read DRUG.txt.
+
+        Filter rows where DRUGNAME contains "CardioFix" (case-insensitive).
+
+        Keep primaryid (Key to join other tables).
+
+        Technical Note: FDA lists roles as codes. Filter where role_cod = PS (Primary Suspect).
+
+    [FR-04] Joining Logic:
+
+        Inner Join filtered Drug list with REAC.txt on primaryid to get specific adverse reactions (e.g., "Nausea").
+
+        Left Join with DEMO.txt to get Patient Age and Gender.
+
+    [FR-05] Data Cleaning & Standardization:
+
+        Date Parsing: Convert FDA date format (often YYYYMMDD string) to Standard SQL DATE format. If date is invalid, log to error_table.
+
+        Gender Mapping: The FDA DEMO file uses codes. Map them:
+
+            1 → 'Male'
+
+            2 → 'Female'
+
+            UNK → 'Unknown'
+
+4. Data Loading (Load)
+
+    [FR-06] Target Schema: Load into the Pharmacovigilance_Mart.
+
+    [FR-07] Idempotency: If the pipeline runs twice on the same file, it must not create duplicate records.
+
+        Logic: Use primaryid + caseid as a composite primary key. Upsert (Update if exists, Insert if new) based on this key.
+
+5. Error Handling & Logging
+
+    [FR-08] Failure Alerts: If the FDA website is down or the file format changes (e.g., column dropped), send a Critical Alert email to the DevOps team.
+
+    [FR-09] Audit Table: Insert a record into ETL_AUDIT_LOG:
+
+        Job_ID, Start_Time, End_Time, Rows_Ingested, Rows_Rejected, Source_File_Name
